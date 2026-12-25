@@ -316,5 +316,3 @@ Instead of switching between multiple applications, students can manage their da
 **Backend Services:** Firebase Authentication & Cloud Firestore
 
 ---
-
-*Made with 🌸 and Kotlin.*
