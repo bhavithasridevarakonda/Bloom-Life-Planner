@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bloom_blush_bg">#FCEAF2</color>
+    <color name="bloom_lavender_bg">#F0E4FA</color>
+    <color name="bloom_rose">#E9A3C2</color>
+    <color name="bloom_plum">#39313A</color>
+</resources>

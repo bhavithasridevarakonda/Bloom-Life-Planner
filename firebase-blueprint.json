@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "Task": {
+      "title": "Task",
+      "description": "A student academic or personal planner task owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the task owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short task title (1 to 120 characters)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional task notes or details (up to 500 characters). Omitted when blank."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Biology", "English", "Mathematics", "Art", "Personal", "General", "Other"],
+          "description": "Subject or category label for pastel badge styling."
+        },
+        "dueDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Scheduled calendar date in yyyy-MM-dd format."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High"],
+          "description": "Optional task priority level. Omitted when unset."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the student has completed the task."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp. Clients must submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp. Clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "category", "dueDate", "completed", "createdAt", "updatedAt"]
+    },
+    "FocusSession": {
+      "title": "FocusSession",
+      "description": "A study focus timer session completed by the student.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the session owner."
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Focus session length in minutes (1 to 180)."
+        },
+        "dateKey": {
+          "type": "string",
+          "format": "date",
+          "description": "Calendar day key in yyyy-MM-dd format."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the focus countdown completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server completion timestamp. Clients must submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp. Clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "durationMinutes", "dateKey", "completed", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Private per-user student tasks for Today, Planner, and My Tasks views."
+    },
+    "/users/{userId}/focus_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/FocusSession" },
+      "description": "Private per-user completed focus timer sessions."
+    }
+  }
+}

@@ -1,0 +1,115 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidCategory(cat) {
+      return cat is string && cat in ['Biology', 'English', 'Mathematics', 'Art', 'Personal', 'General', 'Other'];
+    }
+
+    function isValidPriority(priority) {
+      return priority is string && priority in ['Low', 'Medium', 'High'];
+    }
+
+    function isValidTask(data, ownerUid) {
+      return data.userId is string &&
+             data.userId == ownerUid &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 120 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+             isValidCategory(data.category) &&
+             isValidDateKey(data.dueDate) &&
+             (!('priority' in data) || isValidPriority(data.priority)) &&
+             data.completed is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidFocusSession(data, ownerUid) {
+      return data.userId is string &&
+             data.userId == ownerUid &&
+             data.durationMinutes is int &&
+             data.durationMinutes >= 1 &&
+             data.durationMinutes <= 180 &&
+             isValidDateKey(data.dateKey) &&
+             data.completed is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Per-user student tasks
+    match /users/{userId}/tasks/{taskId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(taskId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'category', 'dueDate', 'completed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'description', 'category', 'dueDate', 'priority', 'completed', 'createdAt', 'updatedAt']) &&
+                       isValidTask(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       isValidTask(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['userId', 'title', 'description', 'category', 'dueDate', 'priority', 'completed', 'createdAt', 'updatedAt']) &&
+                       (
+                         // Action: Toggle completion
+                         incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt']) ||
+                         // Action: Edit task details
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'dueDate', 'priority', 'completed', 'updatedAt'])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(taskId);
+    }
+
+    // Per-user completed focus sessions
+    match /users/{userId}/focus_sessions/{sessionId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(sessionId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       incoming().keys().hasAll(['userId', 'durationMinutes', 'dateKey', 'completed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'durationMinutes', 'dateKey', 'completed', 'createdAt', 'updatedAt']) &&
+                       isValidFocusSession(incoming(), userId);
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(sessionId);
+    }
+  }
+}

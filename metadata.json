@@ -1,0 +1,6 @@
+{
+  "name": "Bloom",
+  "description": "A pastel student productivity planner with daily tasks, weekly calendar, focus timer, and cute animated completion doodles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
