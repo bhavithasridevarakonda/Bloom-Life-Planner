@@ -15,6 +15,7 @@ import com.example.data.TaskCategory
 import com.example.data.TaskFilter
 import com.example.data.TaskPriority
 import com.example.data.UiState
+import com.example.notifications.BloomAccentTheme
 import com.example.notifications.WaterReminderSettings
 import com.example.notifications.formatDurationShort
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -36,7 +37,7 @@ class BloomViewModel(
     private val repository: BloomRepository,
     val currentUserId: String,
     initialWaterSettings: WaterReminderSettings = WaterReminderSettings(),
-    private val onPersistWaterSettings: (WaterReminderSettings) -> Unit = {},
+    private val onPersistWaterSettings: (updated: WaterReminderSettings, rescheduleAlarm: Boolean) -> Unit = { _, _ -> },
     private val onFocusAlarmSchedule: (triggerAtWallMs: Long, durationLabel: String) -> Unit = { _, _ -> },
     private val onFocusAlarmCancel: () -> Unit = {},
     private val onFocusCompletedNotify: (durationLabel: String) -> Unit = {},
@@ -80,6 +81,9 @@ class BloomViewModel(
 
     private val _selectedTab = MutableStateFlow(BloomTab.TODAY)
     val selectedTab: StateFlow<BloomTab> = _selectedTab.asStateFlow()
+
+    private val _showSettings = MutableStateFlow(false)
+    val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
 
     private val _selectedDateKey = MutableStateFlow(BloomDateUtils.todayKey())
     val selectedDateKey: StateFlow<String> = _selectedDateKey.asStateFlow()
@@ -149,7 +153,16 @@ class BloomViewModel(
     private var targetEndRealtimeMs: Long = 0L
 
     fun selectTab(tab: BloomTab) {
+        _showSettings.value = false
         _selectedTab.value = tab
+    }
+
+    fun openSettings() {
+        _showSettings.value = true
+    }
+
+    fun closeSettings() {
+        _showSettings.value = false
     }
 
     fun selectDate(dateKey: String) {
@@ -265,7 +278,9 @@ class BloomViewModel(
     fun toggleTaskCompletion(task: BloomTask) {
         val newCompleted = !task.completed
         if (newCompleted) {
-            triggerCompletionDoodle(task.id)
+            if (_waterSettings.value.doodlesEnabled) {
+                triggerCompletionDoodle(task.id)
+            }
             completionCountForCheer += 1
             if (completionCountForCheer == 1 || completionCountForCheer % 2 == 1) {
                 _toastMessage.value = ENCOURAGING_MESSAGES.random()
@@ -323,7 +338,7 @@ class BloomViewModel(
         _toastMessage.value = null
     }
 
-    // --- Water reminder settings ---
+    // --- Water reminder & app customization settings ---
 
     fun setWaterReminderEnabled(enabled: Boolean) {
         updateWaterSettings { it.copy(enabled = enabled) }
@@ -341,19 +356,112 @@ class BloomViewModel(
         updateWaterSettings { it.copy(endHour = hour.coerceIn(0, 23), endMinute = minute.coerceIn(0, 59)) }
     }
 
+    fun setWaterDailyGoal(glasses: Int) {
+        updateWaterSettings { it.copy(dailyGoalGlasses = glasses.coerceIn(1, 20)) }
+    }
+
+    fun setWaterGlassSizeMl(ml: Int) {
+        updateWaterSettings { it.copy(glassSizeMl = ml.coerceIn(100, 1000)) }
+    }
+
+    fun setWaterSoundEnabled(enabled: Boolean) {
+        updateWaterSettings { it.copy(soundEnabled = enabled) }
+    }
+
+    fun setWaterVibrationEnabled(enabled: Boolean) {
+        updateWaterSettings { it.copy(vibrationEnabled = enabled) }
+    }
+
+    fun setFocusSoundEnabled(enabled: Boolean) {
+        updateWaterSettings { it.copy(focusSoundEnabled = enabled) }
+    }
+
+    fun setGreetingName(name: String) {
+        val cleaned = name.trim().ifBlank { "student" }.take(24)
+        updateWaterSettings { it.copy(greetingName = cleaned) }
+        _toastMessage.value = "Greeting updated to $cleaned."
+    }
+
+    fun setDoodlesEnabled(enabled: Boolean) {
+        updateWaterSettings { it.copy(doodlesEnabled = enabled) }
+    }
+
+    fun setAccentTheme(theme: BloomAccentTheme) {
+        updateWaterSettings { it.copy(accentTheme = theme) }
+    }
+
     fun incrementWaterGlass() {
         val today = BloomDateUtils.todayKey()
-        updateWaterSettings { current ->
-            val base = if (current.glassesDateKey == today) current.glassesToday else 0
-            current.copy(glassesToday = base + 1, glassesDateKey = today)
+        val nowTime = BloomDateUtils.currentTime24()
+        val previousGoalReached = _waterSettings.value.let {
+            it.glassesDateKey == today && it.goalReached
         }
-        _toastMessage.value = "Hydration check! Nice sip."
+        updateWaterSettings { current ->
+            val isSameDay = current.glassesDateKey == today
+            val baseCount = if (isSameDay) current.glassesToday else 0
+            val baseTimes = if (isSameDay) current.todayDrinkTimes else emptyList()
+            val newCount = baseCount + 1
+            val updatedHistory = current.weeklyHistory.toMutableMap().apply {
+                this[today] = newCount
+            }
+            current.copy(
+                glassesToday = newCount,
+                glassesDateKey = today,
+                todayDrinkTimes = (baseTimes + nowTime).takeLast(40),
+                weeklyHistory = updatedHistory,
+            )
+        }
+        val current = _waterSettings.value
+        _toastMessage.value = if (!previousGoalReached && current.goalReached) {
+            "Daily water goal bloomed! ${current.glassesToday}/${current.dailyGoalGlasses} glasses!"
+        } else {
+            "Hydration check! ${current.glassesToday}/${current.dailyGoalGlasses} glasses today."
+        }
+    }
+
+    fun decrementWaterGlass() {
+        val today = BloomDateUtils.todayKey()
+        updateWaterSettings { current ->
+            val isSameDay = current.glassesDateKey == today
+            val baseCount = if (isSameDay) current.glassesToday else 0
+            if (baseCount <= 0) return@updateWaterSettings current
+            val baseTimes = if (isSameDay) current.todayDrinkTimes else emptyList()
+            val newCount = (baseCount - 1).coerceAtLeast(0)
+            val updatedHistory = current.weeklyHistory.toMutableMap().apply {
+                this[today] = newCount
+            }
+            current.copy(
+                glassesToday = newCount,
+                glassesDateKey = today,
+                todayDrinkTimes = if (baseTimes.isNotEmpty()) baseTimes.dropLast(1) else emptyList(),
+                weeklyHistory = updatedHistory,
+            )
+        }
+    }
+
+    fun resetTodayWater() {
+        val today = BloomDateUtils.todayKey()
+        updateWaterSettings { current ->
+            val updatedHistory = current.weeklyHistory.toMutableMap().apply {
+                this[today] = 0
+            }
+            current.copy(
+                glassesToday = 0,
+                glassesDateKey = today,
+                todayDrinkTimes = emptyList(),
+                weeklyHistory = updatedHistory,
+            )
+        }
+        _toastMessage.value = "Today's water count reset."
     }
 
     private fun updateWaterSettings(transform: (WaterReminderSettings) -> WaterReminderSettings) {
-        val updated = transform(_waterSettings.value)
+        val previous = _waterSettings.value
+        val updated = transform(previous)
         _waterSettings.value = updated
-        onPersistWaterSettings(updated)
+        // Only reschedule the AlarmManager timer when schedule-affecting fields change!
+        val reschedule = !previous.scheduleEquals(updated)
+        onPersistWaterSettings(updated, reschedule)
     }
 
     // --- Focus Timer (editable down to minutes & seconds, drift-proof) ---
@@ -372,7 +480,7 @@ class BloomViewModel(
         onFocusAlarmCancel()
         val updated = _waterSettings.value.copy(customFocusSeconds = clamped)
         _waterSettings.value = updated
-        onPersistWaterSettings(updated)
+        onPersistWaterSettings(updated, false)
     }
 
     fun startOrResumeFocus() {

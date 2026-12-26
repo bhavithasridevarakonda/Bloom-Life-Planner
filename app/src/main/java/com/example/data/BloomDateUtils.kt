@@ -106,13 +106,20 @@ object BloomDateUtils {
         }
     }
 
-    fun dynamicGreeting(): String {
+    fun currentTime24(): String =
+        SimpleDateFormat("HH:mm", Locale.US).format(Date())
+
+    fun recentDayKeys(days: Int = 7, endDateKey: String = todayKey()): List<String> =
+        ((days - 1) downTo 0).map { offset -> addDays(endDateKey, -offset) }
+
+    fun dynamicGreeting(name: String = "student"): String {
+        val safeName = name.trim().ifBlank { "student" }
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         return when (hour) {
-            in 5..11 -> "Good morning, student."
-            in 12..16 -> "Good afternoon, student."
-            in 17..21 -> "Good evening, student."
-            else -> "Hello, student."
+            in 5..11 -> "Good morning, $safeName."
+            in 12..16 -> "Good afternoon, $safeName."
+            in 17..21 -> "Good evening, $safeName."
+            else -> "Hello, $safeName."
         }
     }
 }

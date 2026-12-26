@@ -1,8 +1,11 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,7 +14,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,7 +49,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -55,6 +61,7 @@ import com.example.auth.signOutFromBloom
 import com.example.data.BloomDateUtils
 import com.example.data.BloomRepository
 import com.example.data.BloomTab
+import com.example.notifications.BloomAccentTheme
 import com.example.notifications.BloomNotifications
 import com.example.notifications.BloomReminderScheduler
 import com.example.notifications.WaterReminderPrefs
@@ -66,12 +73,12 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.MyTasksScreen
 import com.example.ui.screens.PlannerScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
-import com.example.ui.theme.BloomBlushBg
 import com.example.ui.theme.BloomCardSolid
-import com.example.ui.theme.BloomLavenderBg
 import com.example.ui.theme.BloomTextMain
 import com.example.ui.theme.BloomTheme
+import com.example.ui.theme.bloomBackgroundColors
 import com.example.viewmodel.BloomViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -85,16 +92,18 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         BloomNotifications.ensureChannels(this)
         setContent {
-            BloomTheme {
-                BloomAppRoot()
-            }
+            BloomAppRoot()
         }
     }
 }
 
 @Composable
 private fun BloomAppRoot() {
+    val context = LocalContext.current
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentTheme by remember {
+        mutableStateOf(WaterReminderPrefs.load(context).accentTheme)
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -106,15 +115,18 @@ private fun BloomAppRoot() {
         }
     }
 
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        key(user.uid) {
-            BloomAuthenticatedApp(
-                currentUserId = user.uid,
-                userEmail = user.email,
-            )
+    BloomTheme(accentTheme = currentTheme) {
+        val user = currentUser
+        if (user == null) {
+            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        } else {
+            key(user.uid) {
+                BloomAuthenticatedApp(
+                    currentUserId = user.uid,
+                    userEmail = user.email,
+                    onAccentThemeChanged = { currentTheme = it },
+                )
+            }
         }
     }
 }
@@ -123,15 +135,23 @@ private fun BloomAppRoot() {
 private fun BloomAuthenticatedApp(
     currentUserId: String,
     userEmail: String?,
+    onAccentThemeChanged: (BloomAccentTheme) -> Unit,
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     var notificationsEnabled by remember {
         mutableStateOf(BloomNotifications.hasNotificationPermission(appContext))
+    }
+    var exactAlarmsAllowed by remember {
+        mutableStateOf(BloomReminderScheduler.canScheduleExactAlarms(appContext))
+    }
+    var nextWaterTriggerMs by remember {
+        mutableLongStateOf(WaterReminderPrefs.loadNextTriggerTime(appContext))
     }
 
     val viewModel: BloomViewModel = viewModel(
@@ -148,12 +168,15 @@ private fun BloomAuthenticatedApp(
                     repository = BloomRepository(db),
                     currentUserId = currentUserId,
                     initialWaterSettings = initialWater,
-                    onPersistWaterSettings = { updated ->
+                    onPersistWaterSettings = { updated, rescheduleAlarm ->
                         WaterReminderPrefs.save(app, updated)
-                        if (updated.enabled) {
-                            BloomReminderScheduler.scheduleNextWaterReminder(app, updated)
-                        } else {
-                            BloomReminderScheduler.cancelWaterReminder(app)
+                        if (rescheduleAlarm) {
+                            if (updated.enabled) {
+                                BloomReminderScheduler.scheduleNextWaterReminder(app, updated)
+                            } else {
+                                BloomReminderScheduler.cancelWaterReminder(app)
+                            }
+                            nextWaterTriggerMs = WaterReminderPrefs.loadNextTriggerTime(app)
                         }
                     },
                     onFocusAlarmSchedule = { triggerAtWallMs, durationLabel ->
@@ -197,15 +220,37 @@ private fun BloomAuthenticatedApp(
         pendingWaterTestAfterPermission = false
     }
 
+    val openAppNotificationSettings: () -> Unit = {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    val openExactAlarmSettings: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+            runCatching { context.startActivity(intent) }.onFailure {
+                openAppNotificationSettings()
+            }
+        }
+    }
+
     val requestNotifications: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             notificationsEnabled = BloomNotifications.hasNotificationPermission(appContext)
             if (!notificationsEnabled) {
-                scope.launch {
-                    snackbarHostState.showSnackbar("Enable notifications for Bloom in Android Settings.")
-                }
+                openAppNotificationSettings()
             }
         }
     }
@@ -226,7 +271,8 @@ private fun BloomAuthenticatedApp(
         } else {
             BloomNotifications.showWaterReminderNotification(appContext, isTest = true)
             scope.launch {
-                snackbarHostState.showSnackbar("Test water reminder sent!")
+                val mode = if (viewModel.waterSettings.value.soundEnabled) "with sound" else "silently"
+                snackbarHostState.showSnackbar("Test water ping sent $mode!")
             }
         }
     }
@@ -234,6 +280,7 @@ private fun BloomAuthenticatedApp(
     val tasksState by viewModel.tasksState.collectAsStateWithLifecycle()
     val focusSessionsState by viewModel.focusSessionsState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
     val selectedDateKey by viewModel.selectedDateKey.collectAsStateWithLifecycle()
     val weekOffset by viewModel.weekOffset.collectAsStateWithLifecycle()
     val todayFilter by viewModel.todayFilter.collectAsStateWithLifecycle()
@@ -257,8 +304,25 @@ private fun BloomAuthenticatedApp(
 
     val weekDays = remember(weekOffset) { BloomDateUtils.weekDays(weekOffset) }
 
-    LaunchedEffect(Unit) {
-        notificationsEnabled = BloomNotifications.hasNotificationPermission(appContext)
+    LaunchedEffect(waterSettings.accentTheme) {
+        onAccentThemeChanged(waterSettings.accentTheme)
+    }
+
+    // Refresh permission/alarm status whenever returning to the app (e.g., from Android Settings)
+    DisposableEffect(lifecycleOwner, appContext) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsEnabled = BloomNotifications.hasNotificationPermission(appContext)
+                exactAlarmsAllowed = BloomReminderScheduler.canScheduleExactAlarms(appContext)
+                val latest = WaterReminderPrefs.load(appContext)
+                BloomReminderScheduler.ensureWaterReminderScheduled(appContext, latest)
+                nextWaterTriggerMs = WaterReminderPrefs.loadNextTriggerTime(appContext)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(toastMessage) {
@@ -267,14 +331,14 @@ private fun BloomAuthenticatedApp(
         viewModel.consumeToastMessage()
     }
 
-    // Back from secondary tabs returns to Today
-    BackHandler(enabled = selectedTab != BloomTab.TODAY) {
+    // Back from secondary tabs returns to Today (Settings has its own BackHandler)
+    BackHandler(enabled = !showSettings && selectedTab != BloomTab.TODAY) {
         viewModel.selectTab(BloomTab.TODAY)
     }
 
-    val backgroundBrush = remember {
+    val backgroundBrush = remember(waterSettings.accentTheme) {
         Brush.verticalGradient(
-            colors = listOf(BloomBlushBg, BloomLavenderBg, BloomBlushBg),
+            colors = bloomBackgroundColors(waterSettings.accentTheme),
         )
     }
 
@@ -298,7 +362,7 @@ private fun BloomAuthenticatedApp(
                 }
             },
             bottomBar = {
-                if (!isExpanded) {
+                if (!isExpanded && !showSettings) {
                     BloomBottomNavigation(
                         selectedTab = selectedTab,
                         onSelectTab = viewModel::selectTab,
@@ -311,7 +375,7 @@ private fun BloomAuthenticatedApp(
                     .fillMaxSize()
                     .padding(bottom = innerPadding.calculateBottomPadding()),
             ) {
-                if (isExpanded) {
+                if (isExpanded && !showSettings) {
                     BloomNavigationRail(
                         selectedTab = selectedTab,
                         onSelectTab = viewModel::selectTab,
@@ -329,102 +393,141 @@ private fun BloomAuthenticatedApp(
                         .fillMaxWidth()
                         .widthIn(max = 680.dp)
 
-                    BloomHeader(
-                        userEmail = userEmail,
-                        onNewTaskClick = { viewModel.openNewTaskForm() },
-                        onSignOutClick = {
-                            signOutFromBloom(
-                                credentialManager = credentialManager,
-                                scope = scope,
-                            )
-                        },
-                        modifier = contentModifier,
-                    )
+                    if (showSettings) {
+                        SettingsScreen(
+                            userEmail = userEmail,
+                            settings = waterSettings,
+                            nextWaterTriggerMs = nextWaterTriggerMs,
+                            notificationsEnabled = notificationsEnabled,
+                            exactAlarmsAllowed = exactAlarmsAllowed,
+                            onBack = viewModel::closeSettings,
+                            onRequestNotifications = requestNotifications,
+                            onOpenNotificationSettings = openAppNotificationSettings,
+                            onOpenExactAlarmSettings = openExactAlarmSettings,
+                            onTestWaterPing = handleTestWaterReminder,
+                            onToggleWaterReminder = handleToggleWaterReminder,
+                            onWaterIntervalChange = viewModel::setWaterReminderInterval,
+                            onWaterStartTimeChange = viewModel::setWaterReminderStartTime,
+                            onWaterEndTimeChange = viewModel::setWaterReminderEndTime,
+                            onWaterDailyGoalChange = viewModel::setWaterDailyGoal,
+                            onWaterGlassSizeChange = viewModel::setWaterGlassSizeMl,
+                            onResetTodayWater = viewModel::resetTodayWater,
+                            onSoundEnabledChange = viewModel::setWaterSoundEnabled,
+                            onVibrationEnabledChange = viewModel::setWaterVibrationEnabled,
+                            onFocusSoundEnabledChange = viewModel::setFocusSoundEnabled,
+                            onDefaultFocusMinutesChange = viewModel::selectFocusDuration,
+                            onGreetingNameChange = viewModel::setGreetingName,
+                            onDoodlesEnabledChange = viewModel::setDoodlesEnabled,
+                            onAccentThemeChange = viewModel::setAccentTheme,
+                            onSignOut = {
+                                viewModel.closeSettings()
+                                signOutFromBloom(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                )
+                            },
+                            modifier = contentModifier.weight(1f),
+                        )
+                    } else {
+                        BloomHeader(
+                            onNewTaskClick = { viewModel.openNewTaskForm() },
+                            onSettingsClick = viewModel::openSettings,
+                            modifier = contentModifier,
+                        )
 
-                    Crossfade(
-                        targetState = selectedTab,
-                        label = "tabCrossfade",
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(contentModifier),
-                    ) { tab ->
-                        when (tab) {
-                            BloomTab.TODAY -> TodayScreen(
-                                tasksState = tasksState,
-                                selectedDateKey = selectedDateKey,
-                                weekDays = weekDays,
-                                filter = todayFilter,
-                                activeDoodles = activeDoodles,
-                                waterSettings = waterSettings,
-                                notificationsEnabled = notificationsEnabled,
-                                onRequestNotifications = requestNotifications,
-                                onToggleWaterReminder = handleToggleWaterReminder,
-                                onWaterIntervalChange = viewModel::setWaterReminderInterval,
-                                onWaterStartTimeChange = viewModel::setWaterReminderStartTime,
-                                onWaterEndTimeChange = viewModel::setWaterReminderEndTime,
-                                onAddWaterGlass = viewModel::incrementWaterGlass,
-                                onTestWaterReminder = handleTestWaterReminder,
-                                onSelectDate = viewModel::selectDate,
-                                onPreviousWeek = { viewModel.shiftWeek(-1) },
-                                onNextWeek = { viewModel.shiftWeek(1) },
-                                onFilterSelected = viewModel::setTodayFilter,
-                                onToggleComplete = viewModel::toggleTaskCompletion,
-                                onEditTask = viewModel::openEditTaskForm,
-                                onOpenPlanner = { viewModel.selectTab(BloomTab.PLANNER) },
-                                onViewAllTasks = { viewModel.selectTab(BloomTab.TASKS) },
-                                onNewTask = { viewModel.openNewTaskForm(selectedDateKey) },
-                            )
+                        Crossfade(
+                            targetState = selectedTab,
+                            label = "tabCrossfade",
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(contentModifier),
+                        ) { tab ->
+                            when (tab) {
+                                BloomTab.TODAY -> TodayScreen(
+                                    tasksState = tasksState,
+                                    selectedDateKey = selectedDateKey,
+                                    weekDays = weekDays,
+                                    filter = todayFilter,
+                                    activeDoodles = activeDoodles,
+                                    waterSettings = waterSettings,
+                                    nextWaterTriggerMs = nextWaterTriggerMs,
+                                    notificationsEnabled = notificationsEnabled,
+                                    exactAlarmsAllowed = exactAlarmsAllowed,
+                                    onRequestNotifications = requestNotifications,
+                                    onOpenSettings = viewModel::openSettings,
+                                    onToggleWaterReminder = handleToggleWaterReminder,
+                                    onWaterIntervalChange = viewModel::setWaterReminderInterval,
+                                    onWaterStartTimeChange = viewModel::setWaterReminderStartTime,
+                                    onWaterEndTimeChange = viewModel::setWaterReminderEndTime,
+                                    onAddWaterGlass = viewModel::incrementWaterGlass,
+                                    onRemoveWaterGlass = viewModel::decrementWaterGlass,
+                                    onTestWaterReminder = handleTestWaterReminder,
+                                    onSelectDate = viewModel::selectDate,
+                                    onPreviousWeek = { viewModel.shiftWeek(-1) },
+                                    onNextWeek = { viewModel.shiftWeek(1) },
+                                    onFilterSelected = viewModel::setTodayFilter,
+                                    onToggleComplete = viewModel::toggleTaskCompletion,
+                                    onEditTask = viewModel::openEditTaskForm,
+                                    onOpenPlanner = { viewModel.selectTab(BloomTab.PLANNER) },
+                                    onViewAllTasks = { viewModel.selectTab(BloomTab.TASKS) },
+                                    onNewTask = { viewModel.openNewTaskForm(selectedDateKey) },
+                                )
 
-                            BloomTab.PLANNER -> PlannerScreen(
-                                tasksState = tasksState,
-                                selectedDateKey = selectedDateKey,
-                                weekDays = weekDays,
-                                filter = plannerFilter,
-                                activeDoodles = activeDoodles,
-                                onSelectDate = viewModel::selectDate,
-                                onPreviousWeek = { viewModel.shiftWeek(-1) },
-                                onNextWeek = { viewModel.shiftWeek(1) },
-                                onJumpToToday = viewModel::jumpToToday,
-                                onFilterSelected = viewModel::setPlannerFilter,
-                                onToggleComplete = viewModel::toggleTaskCompletion,
-                                onEditTask = viewModel::openEditTaskForm,
-                                onDeleteTask = viewModel::requestDeleteTask,
-                                onNewTaskForDate = { dateKey -> viewModel.openNewTaskForm(dateKey) },
-                            )
+                                BloomTab.PLANNER -> PlannerScreen(
+                                    tasksState = tasksState,
+                                    selectedDateKey = selectedDateKey,
+                                    weekDays = weekDays,
+                                    filter = plannerFilter,
+                                    activeDoodles = activeDoodles,
+                                    onSelectDate = viewModel::selectDate,
+                                    onPreviousWeek = { viewModel.shiftWeek(-1) },
+                                    onNextWeek = { viewModel.shiftWeek(1) },
+                                    onJumpToToday = viewModel::jumpToToday,
+                                    onFilterSelected = viewModel::setPlannerFilter,
+                                    onToggleComplete = viewModel::toggleTaskCompletion,
+                                    onEditTask = viewModel::openEditTaskForm,
+                                    onDeleteTask = viewModel::requestDeleteTask,
+                                    onNewTaskForDate = { dateKey -> viewModel.openNewTaskForm(dateKey) },
+                                )
 
-                            BloomTab.TASKS -> MyTasksScreen(
-                                tasksState = tasksState,
-                                filter = allTasksFilter,
-                                activeDoodles = activeDoodles,
-                                onFilterSelected = viewModel::setAllTasksFilter,
-                                onToggleComplete = viewModel::toggleTaskCompletion,
-                                onEditTask = viewModel::openEditTaskForm,
-                                onDeleteTask = viewModel::requestDeleteTask,
-                                onNewTask = { viewModel.openNewTaskForm() },
-                            )
+                                BloomTab.TASKS -> MyTasksScreen(
+                                    tasksState = tasksState,
+                                    filter = allTasksFilter,
+                                    activeDoodles = activeDoodles,
+                                    onFilterSelected = viewModel::setAllTasksFilter,
+                                    onToggleComplete = viewModel::toggleTaskCompletion,
+                                    onEditTask = viewModel::openEditTaskForm,
+                                    onDeleteTask = viewModel::requestDeleteTask,
+                                    onNewTask = { viewModel.openNewTaskForm() },
+                                )
 
-                            BloomTab.FOCUS -> FocusScreen(
-                                targetTotalSeconds = focusTargetTotalSeconds,
-                                remainingSeconds = focusRemainingSeconds,
-                                isRunning = focusIsRunning,
-                                hasStarted = focusHasStarted,
-                                completedEventId = focusCompletedEvent,
-                                sessionsState = focusSessionsState,
-                                waterSettings = waterSettings,
-                                notificationsEnabled = notificationsEnabled,
-                                onRequestNotifications = requestNotifications,
-                                onSelectDuration = viewModel::selectFocusDuration,
-                                onSetCustomDuration = viewModel::setCustomFocusDuration,
-                                onStartOrResume = viewModel::startOrResumeFocus,
-                                onPause = viewModel::pauseFocus,
-                                onReset = viewModel::resetFocus,
-                                onToggleWaterReminder = handleToggleWaterReminder,
-                                onWaterIntervalChange = viewModel::setWaterReminderInterval,
-                                onWaterStartTimeChange = viewModel::setWaterReminderStartTime,
-                                onWaterEndTimeChange = viewModel::setWaterReminderEndTime,
-                                onAddWaterGlass = viewModel::incrementWaterGlass,
-                                onTestWaterReminder = handleTestWaterReminder,
-                            )
+                                BloomTab.FOCUS -> FocusScreen(
+                                    targetTotalSeconds = focusTargetTotalSeconds,
+                                    remainingSeconds = focusRemainingSeconds,
+                                    isRunning = focusIsRunning,
+                                    hasStarted = focusHasStarted,
+                                    completedEventId = focusCompletedEvent,
+                                    sessionsState = focusSessionsState,
+                                    waterSettings = waterSettings,
+                                    nextWaterTriggerMs = nextWaterTriggerMs,
+                                    notificationsEnabled = notificationsEnabled,
+                                    exactAlarmsAllowed = exactAlarmsAllowed,
+                                    onRequestNotifications = requestNotifications,
+                                    onOpenSettings = viewModel::openSettings,
+                                    onSelectDuration = viewModel::selectFocusDuration,
+                                    onSetCustomDuration = viewModel::setCustomFocusDuration,
+                                    onStartOrResume = viewModel::startOrResumeFocus,
+                                    onPause = viewModel::pauseFocus,
+                                    onReset = viewModel::resetFocus,
+                                    onToggleWaterReminder = handleToggleWaterReminder,
+                                    onWaterIntervalChange = viewModel::setWaterReminderInterval,
+                                    onWaterStartTimeChange = viewModel::setWaterReminderStartTime,
+                                    onWaterEndTimeChange = viewModel::setWaterReminderEndTime,
+                                    onAddWaterGlass = viewModel::incrementWaterGlass,
+                                    onRemoveWaterGlass = viewModel::decrementWaterGlass,
+                                    onTestWaterReminder = handleTestWaterReminder,
+                                )
+                            }
                         }
                     }
                 }

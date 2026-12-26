@@ -37,5 +37,8 @@
     <string name="edit_timer_apply">Apply</string>
     <string name="water_reminder_title">Water Reminder</string>
     <string name="water_reminder_test">Test</string>
+    <string name="water_reminder_test_ping">Test Ping</string>
     <string name="water_add_glass">+1 glass</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Make Bloom feel just right for your day.</string>
 </resources>

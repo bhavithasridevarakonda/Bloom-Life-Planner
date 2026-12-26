@@ -68,3 +68,24 @@ val DoodleSky = Color(0xFFA7D3F5)
 val DoodleCloud = Color(0xFFFFFFFF)
 val DoodleCream = Color(0xFFFFF4D6)
 val DoodleHeart = Color(0xFFF187B2)
+
+// Water tracker liquid palette
+val WaterDeepBlue = Color(0xFF2E6399)
+val WaterMidBlue = Color(0xFF5CA6E6)
+val WaterLightAqua = Color(0xFF9AD5FB)
+val WaterSoftWash = Color(0xFFE5F2FE)
+
+// Optional Lavender theme palette
+val LavenderPrimary = Color(0xFF7D5BA6)
+val LavenderDeep = Color(0xFF573B7D)
+val LavenderContainer = Color(0xFFEDE2FA)
+val LavenderBgStart = Color(0xFFF3ECFC)
+val LavenderBgMid = Color(0xFFE8E2FA)
+
+// Optional Mint theme palette
+val MintPrimary = Color(0xFF2F7E5F)
+val MintDeep = Color(0xFF1E5741)
+val MintContainer = Color(0xFFD7F2E4)
+val MintBgStart = Color(0xFFEBF7F1)
+val MintBgMid = Color(0xFFE2F1F5)
+

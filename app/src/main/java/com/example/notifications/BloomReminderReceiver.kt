@@ -20,6 +20,16 @@ class BloomReminderReceiver : BroadcastReceiver() {
                 val label = intent.getStringExtra(BloomReminderScheduler.EXTRA_DURATION_LABEL) ?: "focus"
                 BloomNotifications.showFocusCompleteNotification(context, label)
             }
+
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            -> {
+                BloomNotifications.ensureChannels(context)
+                val settings = WaterReminderPrefs.load(context)
+                if (settings.enabled) {
+                    BloomReminderScheduler.scheduleNextWaterReminder(context, settings)
+                }
+            }
         }
     }
 }

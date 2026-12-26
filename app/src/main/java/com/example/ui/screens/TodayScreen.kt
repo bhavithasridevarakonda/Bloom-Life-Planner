@@ -78,13 +78,17 @@ fun TodayScreen(
     filter: TaskFilter,
     activeDoodles: Map<String, DoodleEvent>,
     waterSettings: WaterReminderSettings,
+    nextWaterTriggerMs: Long,
     notificationsEnabled: Boolean,
+    exactAlarmsAllowed: Boolean,
     onRequestNotifications: () -> Unit,
+    onOpenSettings: () -> Unit,
     onToggleWaterReminder: (Boolean) -> Unit,
     onWaterIntervalChange: (Int) -> Unit,
     onWaterStartTimeChange: (Int, Int) -> Unit,
     onWaterEndTimeChange: (Int, Int) -> Unit,
     onAddWaterGlass: () -> Unit,
+    onRemoveWaterGlass: () -> Unit,
     onTestWaterReminder: () -> Unit,
     onSelectDate: (String) -> Unit,
     onPreviousWeek: () -> Unit,
@@ -97,7 +101,9 @@ fun TodayScreen(
     onNewTask: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val greeting = remember { BloomDateUtils.dynamicGreeting() }
+    val greeting = remember(waterSettings.greetingName) {
+        BloomDateUtils.dynamicGreeting(waterSettings.greetingName)
+    }
     val todayKey = remember { BloomDateUtils.todayKey() }
     val allTasks = (tasksState as? UiState.Success)?.data.orEmpty()
 
@@ -159,16 +165,20 @@ fun TodayScreen(
             )
         }
 
-        // Water Intake Reminder Bar
+        // Water Intake Reminder Bar & Animated Tracker
         item {
             WaterReminderCard(
                 settings = waterSettings,
+                nextTriggerAtMs = nextWaterTriggerMs,
+                exactAlarmsAllowed = exactAlarmsAllowed,
                 onToggleEnabled = onToggleWaterReminder,
                 onIntervalChange = onWaterIntervalChange,
                 onStartTimeChange = onWaterStartTimeChange,
                 onEndTimeChange = onWaterEndTimeChange,
                 onAddGlass = onAddWaterGlass,
+                onRemoveGlass = onRemoveWaterGlass,
                 onTestReminder = onTestWaterReminder,
+                onOpenSettings = onOpenSettings,
             )
         }
 

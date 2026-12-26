@@ -104,8 +104,11 @@ fun FocusScreen(
     completedEventId: Long?,
     sessionsState: UiState<List<FocusSession>>,
     waterSettings: WaterReminderSettings,
+    nextWaterTriggerMs: Long,
     notificationsEnabled: Boolean,
+    exactAlarmsAllowed: Boolean,
     onRequestNotifications: () -> Unit,
+    onOpenSettings: () -> Unit,
     onSelectDuration: (Int) -> Unit,
     onSetCustomDuration: (totalSeconds: Int) -> Unit,
     onStartOrResume: () -> Unit,
@@ -116,6 +119,7 @@ fun FocusScreen(
     onWaterStartTimeChange: (Int, Int) -> Unit,
     onWaterEndTimeChange: (Int, Int) -> Unit,
     onAddWaterGlass: () -> Unit,
+    onRemoveWaterGlass: () -> Unit,
     onTestWaterReminder: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -461,16 +465,20 @@ fun FocusScreen(
             }
         }
 
-        // Water Intake Reminder Bar right below Focus timer
+        // Water Intake Reminder Bar & Animated Tracker right below Focus timer
         item {
             WaterReminderCard(
                 settings = waterSettings,
+                nextTriggerAtMs = nextWaterTriggerMs,
+                exactAlarmsAllowed = exactAlarmsAllowed,
                 onToggleEnabled = onToggleWaterReminder,
                 onIntervalChange = onWaterIntervalChange,
                 onStartTimeChange = onWaterStartTimeChange,
                 onEndTimeChange = onWaterEndTimeChange,
                 onAddGlass = onAddWaterGlass,
+                onRemoveGlass = onRemoveWaterGlass,
                 onTestReminder = onTestWaterReminder,
+                onOpenSettings = onOpenSettings,
             )
         }
 
