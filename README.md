@@ -4,7 +4,7 @@
 
 Built as a **solo Android project** using Kotlin, Jetpack Compose, Material 3, Firebase Authentication, and Cloud Firestore.
 
-The application combines academic planning, task management, an interactive focus timer, animated completion doodles, and customizable water-intake reminders in a calm, cozy interface.
+The application combines academic planning, task management, an interactive focus timer, animated completion doodles, and customizable water-intake reminders with tracker in a calm, cozy interface.
 
 ---
 
